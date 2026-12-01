@@ -20,8 +20,8 @@ func EnumerateDisks() ([]string, error) {
 		// Attempt to open to detect if the disk exists.
 		f, err := os.Open(path)
 		if err != nil {
-			// Stop probing on any error.
-			break
+			// Disk numbers can have gaps after devices are removed.
+			continue
 		}
 		f.Close()
 

@@ -3,7 +3,8 @@ package main
 // main.go is the entry point for the janus CLI. It dispatches between four
 // operating modes based on command-line arguments:
 //
-//	janus                              - dev mode: open testfs.img directly
+//	janus [gui]                        - open the Windows mount window
+//	janus image                        - dev mode: open testfs.img directly
 //	janus <device> [<partNum>]         - list partitions, or read one partition's root dir
 //	janus devices                      - list all physical disks (Windows: \\.\PhysicalDriveN)
 //	janus mount <letter> <disk> <part> - mount partition as a drive letter via WinFsp
@@ -36,9 +37,14 @@ func main() {
 // everything in main) allows us to return errors cleanly without calling
 // os.Exit directly, keeping defer statements effective.
 func run() error {
+	if len(os.Args) == 1 || (len(os.Args) == 2 && os.Args[1] == "gui") {
+		return runGUI()
+	}
 	// Dispatch on the first argument (or lack thereof).
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
+		case "image":
+			return runImageMode()
 		case "devices":
 			// List all available physical disks on this machine.
 			// On Windows: probes \\.\PhysicalDrive0 … PhysicalDrive15.
@@ -59,9 +65,6 @@ func run() error {
 
 	// Legacy modes (retained for development and debugging).
 	switch len(os.Args) {
-	case 1:
-		// No arguments: open testfs.img directly as a raw ext4 image.
-		return runImageMode()
 	case 2:
 		// One argument: treat it as a device path and list its partitions.
 		return runListPartitions(os.Args[1])
@@ -101,8 +104,8 @@ func runDevices() error {
 
 	fmt.Printf("Found %d disk(s):\n\n", len(disks))
 
-	for di, diskPath := range disks {
-		fmt.Printf("Disk %d: %s\n", di, diskPath)
+	for _, diskPath := range disks {
+		fmt.Printf("Disk %d: %s\n", physicalDiskNumber(diskPath), diskPath)
 
 		f, err := os.Open(diskPath)
 		if err != nil {
@@ -181,12 +184,33 @@ func runMount() error {
 			strings.IndexByte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", mountPoint[0]) < 0 {
 			return fmt.Errorf("--all-users requires a drive letter, for example G:")
 		}
-		mountPoint = `\\.\` + strings.ToUpper(mountPoint)
+		mountPoint = allUsersMountPoint(mountPoint)
 	}
-	return mountPartition(mountPoint, diskNum, partNum)
+	return mountPartition(mountPoint, diskNum, partNum, nil)
 }
 
-func mountPartition(mountPoint string, diskNum, partNum int) error {
+func allUsersMountPoint(letter string) string {
+	return `\\.\` + strings.ToUpper(letter)
+}
+
+func physicalDiskNumber(path string) int {
+	number, _ := strconv.Atoi(strings.TrimPrefix(path, `\\.\PhysicalDrive`))
+	return number
+}
+
+type mountFilesystem struct {
+	*mount.JanusFS
+	onReady func()
+}
+
+func (fs *mountFilesystem) Init() {
+	fs.JanusFS.Init()
+	if fs.onReady != nil {
+		fs.onReady()
+	}
+}
+
+func mountPartition(mountPoint string, diskNum, partNum int, ready func(*fuse.FileSystemHost)) error {
 	// Open the physical disk.
 	diskPath := fmt.Sprintf(`\\.\PhysicalDrive%d`, diskNum)
 	f, err := os.Open(diskPath)
@@ -276,8 +300,11 @@ func mountPartition(mountPoint string, diskNum, partNum int) error {
 	}
 
 	// Create and start the FUSE filesystem.
-	janusFS := mount.NewJanusFS(fs)
+	janusFS := &mountFilesystem{JanusFS: mount.NewJanusFS(fs)}
 	host := fuse.NewFileSystemHost(janusFS)
+	if ready != nil {
+		janusFS.onReady = func() { ready(host) }
+	}
 
 	// Mount options:
 	//   uid=-1,gid=-1  - present all files as owned by the calling user,
