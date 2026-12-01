@@ -79,6 +79,16 @@ type mountWindow struct {
 	letter                                                        string
 }
 
+func startDesktop() {
+	// The executable also serves the CLI, so Windows starts it with a console.
+	// Detach only for desktop mode, before requesting elevation or opening the window.
+	freeConsole := windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole")
+	freeConsole.Call()
+	if err := runGUI(); err != nil {
+		win.MessageBox(0, wide(err.Error()), wide("Janus"), win.MB_OK|win.MB_ICONERROR)
+	}
+}
+
 func runGUI() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

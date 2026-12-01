@@ -27,6 +27,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 1 || (len(os.Args) == 2 && os.Args[1] == "gui") {
+		startDesktop()
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatalf("%v", err)
 	}
@@ -37,9 +41,6 @@ func main() {
 // everything in main) allows us to return errors cleanly without calling
 // os.Exit directly, keeping defer statements effective.
 func run() error {
-	if len(os.Args) == 1 || (len(os.Args) == 2 && os.Args[1] == "gui") {
-		return runGUI()
-	}
 	// Dispatch on the first argument (or lack thereof).
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
