@@ -25,6 +25,10 @@ It is written entirely in Go and relies on WinFsp to interface with the Windows 
 
 The window enables **Show in File Explorer for all Windows users** by default. Other Windows users can read the mounted files because Janus does not enforce Linux file permissions. Clear the checkbox if you want the drive letter scoped to the elevated session.
 
+Enable **Auto-mount this selection at Windows sign-in** to save the selected partition, drive letter, and visibility. Janus registers a Windows sign-in task for your account. Clear and re-enable the option to save a different selection or if you move the executable.
+
+Enable **Close to notification area** to keep Janus and its mount running when you close the window. Click the Janus tray icon to reopen the window, or right-click it and select **Exit** to unmount and quit.
+
 ## Command-line usage
 
 Open Command Prompt or PowerShell as **Administrator** for raw disk access. Run `janus.exe install` to install WinFsp if needed.

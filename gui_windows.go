@@ -17,6 +17,7 @@ import (
 
 type partitionChoice struct {
 	disk, partition int
+	uuid            [16]byte
 	label           string
 }
 
@@ -48,7 +49,7 @@ func ext4Partitions() []partitionChoice {
 				if label == "" {
 					label = "ext4"
 				}
-				choices = append(choices, partitionChoice{number, partition.Number,
+				choices = append(choices, partitionChoice{number, partition.Number, sb.S_uuid,
 					fmt.Sprintf("%s  |  Disk %d, partition %d  |  %.1f GiB",
 						label, number, partition.Number, float64(partition.ByteSize())/(1<<30))})
 			}
@@ -61,6 +62,8 @@ func ext4Partitions() []partitionChoice {
 const (
 	mountButtonID = 100
 	refreshID     = 101
+	startupID     = 102
+	trayID        = 103
 	mountEvent    = win.WM_APP + 1
 )
 
@@ -77,6 +80,11 @@ type mountWindow struct {
 	host                                                          *fuse.FileSystemHost
 	busy, closing                                                 bool
 	letter                                                        string
+	startup, trayOption                                           win.HWND
+	settings                                                      desktopSettings
+	tray                                                          win.NOTIFYICONDATA
+	taskbarCreated                                                uint32
+	inTray                                                        bool
 }
 
 func startDesktop() {
@@ -92,20 +100,38 @@ func startDesktop() {
 func runGUI() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	autoStart := len(os.Args) == 3 && os.Args[2] == "--startup"
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		exe, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		if !win.ShellExecute(0, wide("runas"), wide(exe), wide("gui"), nil, win.SW_SHOWNORMAL) {
+		args := "gui"
+		if autoStart {
+			args = "gui --startup"
+		}
+		if !win.ShellExecute(0, wide("runas"), wide(exe), wide(args), nil, win.SW_SHOWNORMAL) {
 			return fmt.Errorf("Janus needs administrator access to read Linux partitions")
 		}
 		return nil
 	}
 
-	ui := &mountWindow{updates: make(chan mountUpdate, 2)}
+	settings, err := readDesktopSettings()
+	if err != nil {
+		return err
+	}
+	if autoStart && settings.Startup == nil {
+		return nil
+	}
+	class := wide("JanusDesktopWindow")
+	if existing := win.FindWindow(class, nil); existing != 0 {
+		if !autoStart {
+			win.PostMessage(existing, showDesktopMessage, 0, 0)
+		}
+		return nil
+	}
+	ui := &mountWindow{updates: make(chan mountUpdate, 2), settings: settings}
 	instance := win.GetModuleHandle(nil)
-	class := wide("JanusMountWindow")
 	wc := win.WNDCLASSEX{
 		CbSize:        uint32(unsafe.Sizeof(win.WNDCLASSEX{})),
 		LpfnWndProc:   syscall.NewCallback(ui.windowProc),
@@ -119,7 +145,7 @@ func runGUI() error {
 	}
 	ui.window = win.CreateWindowEx(0, class, wide("Janus"),
 		win.WS_CAPTION|win.WS_SYSMENU|win.WS_MINIMIZEBOX, win.CW_USEDEFAULT, win.CW_USEDEFAULT,
-		520, 290, 0, 0, instance, nil)
+		520, 348, 0, 0, instance, nil)
 	if ui.window == 0 {
 		return fmt.Errorf("could not open the Janus window")
 	}
@@ -129,12 +155,21 @@ func runGUI() error {
 	ui.drives = ui.control("COMBOBOX", "", win.CBS_DROPDOWNLIST|win.WS_TABSTOP|win.WS_VSCROLL, 0, 20, 104, 85, 230)
 	ui.allUsers = ui.control("BUTTON", "Show in File Explorer for all Windows users", win.BS_AUTOCHECKBOX|win.WS_TABSTOP, 0, 125, 104, 355, 25)
 	win.SendMessage(ui.allUsers, win.BM_SETCHECK, win.BST_CHECKED, 0)
-	ui.status = ui.control("STATIC", "", 0, 0, 20, 146, 460, 35)
-	ui.refresh = ui.control("BUTTON", "Refresh", win.WS_TABSTOP, refreshID, 20, 195, 100, 30)
-	ui.button = ui.control("BUTTON", "Mount read-only", win.WS_TABSTOP, mountButtonID, 320, 195, 160, 30)
+	ui.startup = ui.control("BUTTON", "Auto-mount this selection at Windows sign-in", win.BS_AUTOCHECKBOX|win.WS_TABSTOP, startupID, 20, 143, 460, 25)
+	ui.trayOption = ui.control("BUTTON", "Close to notification area", win.BS_AUTOCHECKBOX|win.WS_TABSTOP, trayID, 20, 172, 460, 25)
+	setChecked(ui.startup, settings.Startup != nil)
+	setChecked(ui.trayOption, settings.CloseToTray)
+	ui.status = ui.control("STATIC", "", 0, 0, 20, 211, 460, 35)
+	ui.refresh = ui.control("BUTTON", "Refresh", win.WS_TABSTOP, refreshID, 20, 252, 100, 30)
+	ui.button = ui.control("BUTTON", "Mount read-only", win.WS_TABSTOP, mountButtonID, 320, 252, 160, 30)
+	ui.initTray()
 	ui.reload("")
+	ready := ui.restoreStartupSelection()
 	win.ShowWindow(ui.window, win.SW_SHOW)
 	win.SetFocus(ui.partitions)
+	if autoStart && ready {
+		ui.start()
+	}
 	var message win.MSG
 	for {
 		switch int32(win.GetMessage(&message, 0, 0, 0)) {
@@ -202,14 +237,21 @@ func (ui *mountWindow) reload(status string) {
 	setText(ui.status, status)
 }
 
-func (ui *mountWindow) start() {
+func (ui *mountWindow) selection() (partitionChoice, string, bool) {
 	partition := int(win.SendMessage(ui.partitions, win.CB_GETCURSEL, 0, 0))
 	drive := int(win.SendMessage(ui.drives, win.CB_GETCURSEL, 0, 0))
 	if partition < 0 || partition >= len(ui.choices) || drive < 0 || drive >= len(ui.letters) {
+		return partitionChoice{}, "", false
+	}
+	return ui.choices[partition], ui.letters[drive], true
+}
+
+func (ui *mountWindow) start() {
+	choice, letter, ok := ui.selection()
+	if !ok {
 		return
 	}
-	choice := ui.choices[partition]
-	ui.letter = ui.letters[drive]
+	ui.letter = letter
 	target := ui.letter
 	if win.SendMessage(ui.allUsers, win.BM_GETCHECK, 0, 0) == win.BST_CHECKED {
 		target = allUsersMountPoint(target)
@@ -228,7 +270,7 @@ func (ui *mountWindow) start() {
 			post(mountUpdate{err: err})
 			return
 		}
-		err := mountPartition(target, choice.disk, choice.partition, func(host *fuse.FileSystemHost) {
+		err := mountPartition(target, choice.disk, choice.partition, &choice.uuid, func(host *fuse.FileSystemHost) {
 			post(mountUpdate{host: host})
 		})
 		post(mountUpdate{err: err})
@@ -246,9 +288,25 @@ func (ui *mountWindow) unmount() {
 }
 
 func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lParam uintptr) uintptr {
+	if ui.taskbarCreated != 0 && message == ui.taskbarCreated && ui.inTray {
+		if !win.Shell_NotifyIcon(win.NIM_ADD, &ui.tray) {
+			ui.showFromTray()
+		}
+		return 0
+	}
 	switch message {
+	case showDesktopMessage:
+		ui.showFromTray()
+		return 0
+	case trayMessage:
+		ui.handleTray(uint32(lParam))
+		return 0
 	case win.WM_COMMAND:
 		switch uint16(wParam) {
+		case startupID:
+			ui.changeStartup()
+		case trayID:
+			ui.changeTraySetting()
 		case refreshID:
 			ui.reload("")
 		case mountButtonID:
@@ -262,6 +320,10 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		update := <-ui.updates
 		ui.host = update.host
 		if ui.host != nil {
+			if ui.closing {
+				ui.unmount()
+				return 0
+			}
 			setText(ui.status, "Mounted read-only as "+ui.letter)
 			setText(ui.button, "Unmount")
 			win.EnableWindow(ui.button, true)
@@ -282,14 +344,14 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 			win.MessageBox(window, wide(update.err.Error()), wide("Janus"), win.MB_OK|win.MB_ICONERROR)
 		}
 	case win.WM_CLOSE:
-		if ui.host != nil {
-			ui.closing = true
-			ui.unmount()
-		} else if !ui.busy {
-			win.DestroyWindow(window)
+		if ui.settings.CloseToTray {
+			ui.hideInTray()
+			return 0
 		}
+		ui.exit()
 		return 0
 	case win.WM_DESTROY:
+		win.Shell_NotifyIcon(win.NIM_DELETE, &ui.tray)
 		win.PostQuitMessage(0)
 		return 0
 	}

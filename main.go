@@ -27,7 +27,7 @@ import (
 )
 
 func main() {
-	if len(os.Args) == 1 || (len(os.Args) == 2 && os.Args[1] == "gui") {
+	if len(os.Args) == 1 || os.Args[1] == "gui" {
 		startDesktop()
 		return
 	}
@@ -187,7 +187,7 @@ func runMount() error {
 		}
 		mountPoint = allUsersMountPoint(mountPoint)
 	}
-	return mountPartition(mountPoint, diskNum, partNum, nil)
+	return mountPartition(mountPoint, diskNum, partNum, nil, nil)
 }
 
 func allUsersMountPoint(letter string) string {
@@ -211,7 +211,7 @@ func (fs *mountFilesystem) Init() {
 	}
 }
 
-func mountPartition(mountPoint string, diskNum, partNum int, ready func(*fuse.FileSystemHost)) error {
+func mountPartition(mountPoint string, diskNum, partNum int, expectedUUID *[16]byte, ready func(*fuse.FileSystemHost)) error {
 	// Open the physical disk.
 	diskPath := fmt.Sprintf(`\\.\PhysicalDrive%d`, diskNum)
 	f, err := os.Open(diskPath)
@@ -273,6 +273,9 @@ func mountPartition(mountPoint string, diskNum, partNum int, ready func(*fuse.Fi
 	sb, err := fs.ReadSuperBlock()
 	if err != nil {
 		return fmt.Errorf("failed to read ext4 superblock: %w", err)
+	}
+	if expectedUUID != nil && sb.S_uuid != *expectedUUID {
+		return fmt.Errorf("the selected partition changed; refresh the partition list and try again")
 	}
 
 	volName := string(bytes.Trim(sb.S_volume_name[:], "\x00"))
