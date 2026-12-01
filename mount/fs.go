@@ -74,7 +74,7 @@ func (j *JanusFS) Statfs(path string, stat *fuse.Statfs_t) int {
 
 // Getattr returns the metadata of the inode at path.
 func (j *JanusFS) Getattr(path string, stat *fuse.Stat_t, fh uint64) int {
-	inode, err := j.ext4.Walk(path)
+	inode, err := j.ext4.WalkNoFollow(path)
 	if err != nil {
 		if errors.Is(err, ext4.ErrNotExist) {
 			log.Printf("[FUSE] Getattr(%q) → ENOENT", path)
@@ -234,7 +234,7 @@ func (j *JanusFS) Release(path string, fh uint64) int {
 
 // Readlink returns the target string of a symbolic link inode.
 func (j *JanusFS) Readlink(path string) (int, string) {
-	inode, err := j.ext4.Walk(path)
+	inode, err := j.ext4.WalkNoFollow(path)
 	if err != nil {
 		if errors.Is(err, ext4.ErrNotExist) {
 			log.Printf("[FUSE] Readlink(%q) → ENOENT", path)

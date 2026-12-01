@@ -119,9 +119,14 @@ func (fs *FileSystem) Superblock() (*SuperBlock, error) {
 }
 
 // Walk resolves an absolute POSIX path string to the Inode it names.
-// It follows symlinks encountered in intermediate path components.
+// It follows symlinks, including the final component.
 func (fs *FileSystem) Walk(path string) (*Inode, error) {
-	return fs.walk(path, 0)
+	return fs.walk(path, 0, true)
+}
+
+// WalkNoFollow resolves a path while preserving a final symbolic link inode.
+func (fs *FileSystem) WalkNoFollow(path string) (*Inode, error) {
+	return fs.walk(path, 0, false)
 }
 
 // maxSymlinks is the maximum number of symbolic links that Walk will follow
@@ -129,7 +134,7 @@ func (fs *FileSystem) Walk(path string) (*Inode, error) {
 const maxSymlinks = 40
 
 // walk is the recursive implementation of Walk.
-func (fs *FileSystem) walk(path string, symDepth int) (*Inode, error) {
+func (fs *FileSystem) walk(path string, symDepth int, followFinal bool) (*Inode, error) {
 	if symDepth > maxSymlinks {
 		return nil, fmt.Errorf("too many levels of symbolic links")
 	}
@@ -141,9 +146,9 @@ func (fs *FileSystem) walk(path string, symDepth int) (*Inode, error) {
 	}
 
 	// Split the path and iterate over each component.
-	components := strings.Split(path, "/")
+	components := strings.Split(strings.TrimRight(path, "/"), "/")
 
-	for _, component := range components {
+	for index, component := range components {
 		// Skip empty components (e.g. leading slash or consecutive slashes).
 		if component == "" {
 			continue
@@ -166,18 +171,21 @@ func (fs *FileSystem) walk(path string, symDepth int) (*Inode, error) {
 			return nil, fmt.Errorf("walk: failed to read inode %d for %q: %w", childInodeNum, component, err)
 		}
 
-		// Follow symlinks in intermediate path components.
-		if child.IsSymlink() {
+		if child.IsSymlink() && (followFinal || index < len(components)-1) {
 			target, err := fs.ReadSymlink(child)
 			if err != nil {
 				return nil, fmt.Errorf("walk: failed to read symlink %q: %w", component, err)
 			}
-			// Recurse to resolve the symlink target.
-			resolved, err := fs.walk(target, symDepth+1)
+			if !strings.HasPrefix(target, "/") {
+				target = strings.Join(components[:index], "/") + "/" + target
+			}
+			// Resolve the target and remaining components as one path so
+			// relative links and directory traversal retain POSIX semantics.
+			resolved, err := fs.walk(target+"/"+strings.Join(components[index+1:], "/"), symDepth+1, followFinal)
 			if err != nil {
 				return nil, fmt.Errorf("walk: symlink %q → %q: %w", component, target, err)
 			}
-			child = resolved
+			return resolved, nil
 		}
 
 		cur = child

@@ -312,7 +312,7 @@ func mountPartition(mountPoint string, diskNum, partNum int, ready func(*fuse.Fi
 	//                    so any Windows account can access the mount.
 	//   volname=       - sets the drive label shown in Explorer.
 	mountArgs := []string{
-		"-o", fmt.Sprintf("ro,uid=-1,gid=-1,volname=%s", volName),
+		"-o", fmt.Sprintf("ro,rellinks,uid=-1,gid=-1,volname=%s", volName),
 	}
 	fmt.Printf("Mount args: %v\n", mountArgs)
 
