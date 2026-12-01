@@ -140,11 +140,16 @@ func runDevices() error {
 
 // runMount mounts an ext4 partition as a drive letter using cgofuse and WinFsp.
 func runMount() error {
+	args := os.Args[2:]
+	allUsers := len(args) > 0 && args[0] == "--all-users"
+	if allUsers {
+		args = args[1:]
+	}
 	// Validate argument count: we need exactly 3 args after "mount".
 	// os.Args = ["janus", "mount", letter, diskNum, partNum]
-	if len(os.Args) != 5 {
+	if len(args) != 3 {
 		return fmt.Errorf(
-			"usage: janus mount <letter> <diskNum> <partNum>\n" +
+			"usage: janus mount [--all-users] <letter-or-folder> <diskNum> <partNum>\n" +
 				"  letter   drive letter, e.g. G: or G\n" +
 				"  diskNum  disk index from `janus devices` (0-based)\n" +
 				"  partNum  partition number from `janus devices` (1-based)\n",
@@ -153,7 +158,7 @@ func runMount() error {
 
 	// Parse arguments.
 
-	mountPoint := os.Args[2]
+	mountPoint := args[0]
 	// Normalise "G" → "G:" so WinFsp gets a valid drive-letter mount point.
 	// On Linux, mountPoint is a directory path and this is a no-op.
 	if len(mountPoint) == 1 && mountPoint[0] >= 'A' && mountPoint[0] <= 'Z' ||
@@ -161,16 +166,27 @@ func runMount() error {
 		mountPoint = strings.ToUpper(mountPoint) + ":"
 	}
 
-	diskNum, err := strconv.Atoi(os.Args[3])
+	diskNum, err := strconv.Atoi(args[1])
 	if err != nil {
-		return fmt.Errorf("diskNum must be an integer, got %q", os.Args[3])
+		return fmt.Errorf("diskNum must be an integer, got %q", args[1])
 	}
 
-	partNum, err := strconv.Atoi(os.Args[4])
+	partNum, err := strconv.Atoi(args[2])
 	if err != nil {
-		return fmt.Errorf("partNum must be an integer, got %q", os.Args[4])
+		return fmt.Errorf("partNum must be an integer, got %q", args[2])
 	}
 
+	if allUsers {
+		if len(mountPoint) != 2 || mountPoint[1] != ':' ||
+			strings.IndexByte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", mountPoint[0]) < 0 {
+			return fmt.Errorf("--all-users requires a drive letter, for example G:")
+		}
+		mountPoint = `\\.\` + strings.ToUpper(mountPoint)
+	}
+	return mountPartition(mountPoint, diskNum, partNum)
+}
+
+func mountPartition(mountPoint string, diskNum, partNum int) error {
 	// Open the physical disk.
 	diskPath := fmt.Sprintf(`\\.\PhysicalDrive%d`, diskNum)
 	f, err := os.Open(diskPath)
@@ -268,19 +284,18 @@ func runMount() error {
 	//                    so any Windows account can access the mount.
 	//   volname=       - sets the drive label shown in Explorer.
 	mountArgs := []string{
-		"-o", fmt.Sprintf("uid=-1,gid=-1,volname=%s", volName),
+		"-o", fmt.Sprintf("ro,uid=-1,gid=-1,volname=%s", volName),
 	}
 	fmt.Printf("Mount args: %v\n", mountArgs)
 
 	fmt.Printf("\nMounting at %s … (press Ctrl+C or right-click → Eject to unmount)\n", mountPoint)
-	fmt.Println("Tip: to make this drive visible to ALL users, launch with: psexec -i -s janus.exe mount ...")
 	fmt.Println()
 
 	// host.Mount blocks until the filesystem is unmounted. This is by design -
 	// janus must remain alive to service VFS requests from the kernel.
 	ok := host.Mount(mountPoint, mountArgs)
 	if !ok {
-		return fmt.Errorf("mount failed - ensure WinFsp is installed (https://winfsp.dev) and janus is running as Administrator\nFor all-user visibility, run as SYSTEM: psexec -i -s janus.exe mount ...")
+		return fmt.Errorf("could not mount %s: check that the target is unused, WinFsp is installed, and Janus is running as Administrator", mountPoint)
 	}
 
 	fmt.Println("Unmounted successfully.")
