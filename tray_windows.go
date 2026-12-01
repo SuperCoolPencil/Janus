@@ -85,7 +85,7 @@ func (ui *mountWindow) handleTray(event uint32) {
 }
 
 func (ui *mountWindow) exit() {
-	if ui.installingUpdate {
+	if ui.installingUpdate || ui.startupPending {
 		return
 	}
 	ui.closing = true

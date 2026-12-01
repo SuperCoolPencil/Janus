@@ -274,7 +274,7 @@ func (ui *mountWindow) publishUpdate(result updateResult) {
 }
 
 func (ui *mountWindow) updateClicked() {
-	if ui.update == nil || ui.installingUpdate {
+	if ui.update == nil || ui.installingUpdate || ui.startupPending {
 		return
 	}
 	if ui.busy {

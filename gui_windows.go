@@ -81,6 +81,8 @@ type mountWindow struct {
 	busy, closing                                                 bool
 	letter                                                        string
 	startup, trayOption                                           win.HWND
+	startupResults                                                chan startupSettingsResult
+	startupPending                                                bool
 	settings                                                      desktopSettings
 	tray                                                          win.NOTIFYICONDATA
 	taskbarCreated                                                uint32
@@ -134,7 +136,12 @@ func runGUI() error {
 		}
 		return nil
 	}
-	ui := &mountWindow{updates: make(chan mountUpdate, 2), updateResults: make(chan updateResult, 1), settings: settings}
+	ui := &mountWindow{
+		updates:        make(chan mountUpdate, 2),
+		updateResults:  make(chan updateResult, 1),
+		startupResults: make(chan startupSettingsResult, 1),
+		settings:       settings,
+	}
 	instance := win.GetModuleHandle(nil)
 	wc := win.WNDCLASSEX{
 		CbSize:        uint32(unsafe.Sizeof(win.WNDCLASSEX{})),
@@ -309,6 +316,9 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		return 0
 	}
 	switch message {
+	case startupSettingsEvent:
+		ui.finishStartupChange()
+		return 0
 	case updateEvent:
 		ui.handleUpdate()
 		return 0

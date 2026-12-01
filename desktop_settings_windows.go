@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
@@ -16,6 +18,12 @@ import (
 )
 
 const desktopSettingsKey = `Software\Janus`
+const startupSettingsEvent = win.WM_APP + 5
+
+type startupSettingsResult struct {
+	mount *startupMount
+	err   error
+}
 
 type startupMount struct {
 	UUID     [16]byte
@@ -90,13 +98,19 @@ if ($env:JANUS_STARTUP_ENABLED -eq 'true') {
     Unregister-ScheduledTask -TaskName $name -Confirm:$false
 }
 `
-	cmd := exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", command)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+		"-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShellCommand(command))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	cmd.Env = append(os.Environ(),
 		"JANUS_STARTUP_SID="+user.User.Sid.String(),
 		"JANUS_STARTUP_EXE="+exe,
 		fmt.Sprintf("JANUS_STARTUP_ENABLED=%t", enable))
 	output, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return fmt.Errorf("Windows Task Scheduler did not respond in time")
+	}
 	if err != nil {
 		return fmt.Errorf("could not update the Janus sign-in task: %w\n%s", err, strings.TrimSpace(string(output)))
 	}
@@ -151,9 +165,11 @@ func (ui *mountWindow) restoreStartupSelection() bool {
 }
 
 func (ui *mountWindow) changeStartup() {
+	if ui.startupPending {
+		return
+	}
 	enabled := checked(ui.startup)
-	next := ui.settings
-	next.Startup = nil
+	var mount *startupMount
 	if enabled {
 		choice, letter, ok := ui.selection()
 		if !ok || choice.uuid == ([16]byte{}) {
@@ -161,21 +177,44 @@ func (ui *mountWindow) changeStartup() {
 			setText(ui.status, "Choose a partition and drive letter first.")
 			return
 		}
-		next.Startup = &startupMount{choice.uuid, letter, checked(ui.allUsers)}
+		mount = &startupMount{choice.uuid, letter, checked(ui.allUsers)}
 	}
-	if err := configureStartup(enabled); err != nil {
+	ui.startupPending = true
+	win.EnableWindow(ui.startup, false)
+	setText(ui.status, "Updating the Windows sign-in setting…")
+	go func() {
+		ui.postStartupSettings(startupSettingsResult{mount: mount, err: configureStartup(enabled)})
+	}()
+}
+
+func (ui *mountWindow) postStartupSettings(result startupSettingsResult) {
+	ui.startupResults <- result
+	win.PostMessage(ui.window, startupSettingsEvent, 0, 0)
+}
+
+func (ui *mountWindow) finishStartupChange() {
+	result := <-ui.startupResults
+	if result.err != nil {
+		ui.startupPending = false
+		win.EnableWindow(ui.startup, true)
 		setChecked(ui.startup, ui.settings.Startup != nil)
-		win.MessageBox(ui.window, wide(err.Error()), wide("Janus"), win.MB_OK|win.MB_ICONERROR)
+		setText(ui.status, "Could not change the Windows sign-in setting.")
+		win.MessageBox(ui.window, wide(result.err.Error()), wide("Janus"), win.MB_OK|win.MB_ICONERROR)
 		return
 	}
+	next := ui.settings
+	next.Startup = result.mount
 	if err := next.save(); err != nil {
-		restoreErr := configureStartup(ui.settings.Startup != nil)
-		setChecked(ui.startup, ui.settings.Startup != nil)
-		win.MessageBox(ui.window, wide(errors.Join(err, restoreErr).Error()), wide("Janus"), win.MB_OK|win.MB_ICONERROR)
+		previous := ui.settings.Startup != nil
+		go func() {
+			ui.postStartupSettings(startupSettingsResult{err: errors.Join(err, configureStartup(previous))})
+		}()
 		return
 	}
 	ui.settings = next
-	if enabled {
+	ui.startupPending = false
+	win.EnableWindow(ui.startup, true)
+	if next.Startup != nil {
 		setText(ui.status, "Startup mount saved for "+next.Startup.Letter)
 	} else {
 		setText(ui.status, "Startup mount disabled.")
