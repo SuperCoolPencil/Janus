@@ -65,11 +65,13 @@ const (
 	startupID     = 102
 	trayID        = 103
 	mountEvent    = win.WM_APP + 1
+	spinnerTimer  = 1
 )
 
 type mountUpdate struct {
-	host *fuse.FileSystemHost
-	err  error
+	host          *fuse.FileSystemHost
+	err           error
+	unmountFailed *fuse.FileSystemHost
 }
 
 type mountWindow struct {
@@ -79,6 +81,10 @@ type mountWindow struct {
 	updates                                                       chan mountUpdate
 	host                                                          *fuse.FileSystemHost
 	busy, closing                                                 bool
+	mountPending                                                  bool
+	spinner                                                       win.HWND
+	spinnerActive                                                 bool
+	spinnerFrame                                                  int
 	letter                                                        string
 	startup, trayOption                                           win.HWND
 	startupResults                                                chan startupSettingsResult
@@ -170,7 +176,8 @@ func runGUI() error {
 	ui.trayOption = ui.control("BUTTON", "Close to notification area", win.BS_AUTOCHECKBOX|win.WS_TABSTOP, trayID, 20, 172, 460, 25)
 	setChecked(ui.startup, settings.Startup != nil)
 	setChecked(ui.trayOption, settings.CloseToTray)
-	ui.status = ui.control("STATIC", "", 0, 0, 20, 211, 460, 35)
+	ui.status = ui.control("STATIC", "", 0, 0, 20, 211, 425, 35)
+	ui.spinner = ui.control("STATIC", "", win.SS_CENTER, 0, 450, 211, 30, 20)
 	ui.refresh = ui.control("BUTTON", "Refresh", win.WS_TABSTOP, refreshID, 20, 252, 100, 30)
 	ui.button = ui.control("BUTTON", "Mount read-only", win.WS_TABSTOP, mountButtonID, 320, 252, 160, 30)
 	ui.updateStatus = ui.control("STATIC", "", 0, 0, 20, 303, 460, 20)
@@ -213,6 +220,22 @@ func wide(text string) *uint16 {
 
 func setText(window win.HWND, text string) {
 	win.SendMessage(window, win.WM_SETTEXT, 0, uintptr(unsafe.Pointer(wide(text))))
+}
+
+func (ui *mountWindow) updateSpinner() {
+	active := ui.mountPending || ui.startupPending || ui.installingUpdate
+	if active == ui.spinnerActive {
+		return
+	}
+	ui.spinnerActive = active
+	if active {
+		ui.spinnerFrame = 0
+		setText(ui.spinner, "◐")
+		win.SetTimer(ui.window, spinnerTimer, 125, 0)
+	} else {
+		win.KillTimer(ui.window, spinnerTimer)
+		setText(ui.spinner, "")
+	}
 }
 
 func (ui *mountWindow) control(class, caption string, style uint32, id win.HMENU, x, y, width, height int32) win.HWND {
@@ -278,6 +301,8 @@ func (ui *mountWindow) start() {
 		target = allUsersMountPoint(target)
 	}
 	ui.busy = true
+	ui.mountPending = true
+	ui.updateSpinner()
 	for _, control := range []win.HWND{ui.partitions, ui.drives, ui.allUsers, ui.refresh, ui.button} {
 		win.EnableWindow(control, false)
 	}
@@ -299,13 +324,20 @@ func (ui *mountWindow) start() {
 }
 
 func (ui *mountWindow) unmount() {
-	if ui.host.Unmount() {
-		setText(ui.status, "Unmounting…")
-		win.EnableWindow(ui.button, false)
-	} else {
-		ui.closing = false
-		setText(ui.status, "Could not unmount. Close files on the drive and try again.")
+	if ui.mountPending {
+		return
 	}
+	ui.mountPending = true
+	ui.updateSpinner()
+	setText(ui.status, "Unmounting…")
+	win.EnableWindow(ui.button, false)
+	host := ui.host
+	go func() {
+		if !host.Unmount() {
+			ui.updates <- mountUpdate{unmountFailed: host}
+			win.PostMessage(ui.window, mountEvent, 0, 0)
+		}
+	}()
 }
 
 func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lParam uintptr) uintptr {
@@ -316,6 +348,15 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		return 0
 	}
 	switch message {
+	case win.WM_TIMER:
+		if wParam == spinnerTimer {
+			if ui.spinnerActive {
+				frames := [...]string{"◐", "◓", "◑", "◒"}
+				ui.spinnerFrame = (ui.spinnerFrame + 1) % len(frames)
+				setText(ui.spinner, frames[ui.spinnerFrame])
+			}
+			return 0
+		}
 	case startupSettingsEvent:
 		ui.finishStartupChange()
 		return 0
@@ -351,6 +392,20 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		}
 	case mountEvent:
 		update := <-ui.updates
+		if update.unmountFailed != nil && ui.host != update.unmountFailed {
+			return 0
+		}
+		ui.mountPending = false
+		ui.updateSpinner()
+		if update.unmountFailed != nil {
+			ui.closing = false
+			setText(ui.status, "Could not unmount. Close files on the drive and try again.")
+			win.EnableWindow(ui.button, true)
+			if ui.inTray {
+				ui.showFromTray()
+			}
+			return 0
+		}
 		ui.host = update.host
 		if ui.host != nil {
 			if ui.closing {
@@ -384,6 +439,7 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		ui.exit()
 		return 0
 	case win.WM_DESTROY:
+		win.KillTimer(window, spinnerTimer)
 		win.Shell_NotifyIcon(win.NIM_DELETE, &ui.tray)
 		win.PostQuitMessage(0)
 		return 0

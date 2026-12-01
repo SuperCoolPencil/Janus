@@ -180,6 +180,7 @@ func (ui *mountWindow) changeStartup() {
 		mount = &startupMount{choice.uuid, letter, checked(ui.allUsers)}
 	}
 	ui.startupPending = true
+	ui.updateSpinner()
 	win.EnableWindow(ui.startup, false)
 	setText(ui.status, "Updating the Windows sign-in setting…")
 	go func() {
@@ -196,6 +197,7 @@ func (ui *mountWindow) finishStartupChange() {
 	result := <-ui.startupResults
 	if result.err != nil {
 		ui.startupPending = false
+		ui.updateSpinner()
 		win.EnableWindow(ui.startup, true)
 		setChecked(ui.startup, ui.settings.Startup != nil)
 		setText(ui.status, "Could not change the Windows sign-in setting.")
@@ -213,6 +215,7 @@ func (ui *mountWindow) finishStartupChange() {
 	}
 	ui.settings = next
 	ui.startupPending = false
+	ui.updateSpinner()
 	win.EnableWindow(ui.startup, true)
 	if next.Startup != nil {
 		setText(ui.status, "Startup mount saved for "+next.Startup.Letter)

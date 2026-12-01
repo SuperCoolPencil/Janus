@@ -282,6 +282,7 @@ func (ui *mountWindow) updateClicked() {
 		return
 	}
 	ui.installingUpdate = true
+	ui.updateSpinner()
 	win.EnableWindow(ui.updateButton, false)
 	win.EnableWindow(ui.skipUpdate, false)
 	win.EnableWindow(ui.laterUpdate, false)
@@ -311,6 +312,7 @@ func (ui *mountWindow) handleUpdate() {
 		win.DestroyWindow(ui.window)
 	} else if result.err != nil {
 		ui.installingUpdate = false
+		ui.updateSpinner()
 		win.EnableWindow(ui.updateButton, true)
 		win.EnableWindow(ui.skipUpdate, true)
 		win.EnableWindow(ui.laterUpdate, true)

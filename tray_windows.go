@@ -91,9 +91,6 @@ func (ui *mountWindow) exit() {
 	ui.closing = true
 	if ui.host != nil {
 		ui.unmount()
-		if !ui.closing && ui.inTray {
-			ui.showFromTray()
-		}
 	} else if !ui.busy {
 		win.DestroyWindow(ui.window)
 	}
