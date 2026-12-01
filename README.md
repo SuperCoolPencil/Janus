@@ -1,31 +1,28 @@
 # Janus
 
-Janus is a read-only ext4 filesystem driver for Windows. It allows you to mount Linux ext4 partitions as native Windows drive letters, enabling seamless access to your Linux files directly from Windows Explorer, Command Prompt, or any Windows application.
+**Open your Linux files in Windows File Explorer.** Janus mounts ext4 partitions as read-only drive letters on Windows 10 and 11 (x64).
 
-It is written entirely in Go and relies on WinFsp to interface with the Windows kernel.
+**[Download Janus for Windows](https://github.com/SuperCoolPencil/Janus/releases/latest)**
 
-## Features
+## Install or run portable
 
-*   **Read-Only:** Safely read from ext4 partitions without risking corruption.
-*   **Native Windows Integration:** Mounts as a standard drive letter (e.g., `G:`).
-*   **High Performance:** Caches directory entries and uses on-demand block fetching to ensure Windows Explorer remains responsive even when browsing large directories or files.
-*   **Self-Contained Installer:** Janus can automatically download and install its WinFsp dependency.
+| Download | What to do |
+| --- | --- |
+| **Janus-Setup** (.exe) | Run the installer to add Janus to Program Files and the Start menu. |
+| **Janus-Portable** (.zip) | Extract the ZIP to a writable folder and open `Janus.exe`. |
 
-## Prerequisites
+Both editions include `Janus.exe` for the desktop and `janus-cli.exe` for the terminal. Janus needs administrator access to read physical disks. It installs WinFsp at the first mount if needed.
 
-*   Windows 10 or Windows 11 (64-bit)
-*   Administrator privileges (required for raw disk access)
+## Mount a partition
 
-## Quick start
-
-Choose **Janus-Setup** to install in Program Files and add a Start menu shortcut, or extract **Janus-Portable** into a writable folder. Both editions include `Janus.exe` for the desktop and `janus-cli.exe` for terminal commands.
-
-1. Double-click `janus.exe` and approve the Windows administrator prompt.
+1. Open **Janus** and approve the Windows administrator prompt.
 2. Pick an ext4 partition and an available drive letter.
-3. Select **Mount read-only**. If WinFsp is missing, Janus downloads and installs it.
-4. Open **This PC** in File Explorer to find the drive. Select **Unmount** or close Janus when finished.
+3. Select **Mount read-only**, then open the drive under **This PC** in File Explorer.
+4. Select **Unmount** in Janus when you’re done.
 
 The window enables **Show in File Explorer for all Windows users** by default. Other Windows users can read the mounted files because Janus does not enforce Linux file permissions. Clear the checkbox if you want the drive letter scoped to the elevated session.
+
+## Desktop options
 
 Enable **Auto-mount this selection at Windows sign-in** to save the selected partition, drive letter, and visibility. Janus registers a Windows sign-in task for your account. Clear and re-enable the option to save a different selection or if you move the executable.
 
@@ -68,6 +65,6 @@ Use `--all-users` to show the drive in regular File Explorer. Omit it to scope t
 
 ## Limitations
 
-*   **Read-Only:** Write support is not currently implemented.
+*   **Read-only:** You can browse and copy files out of the mounted drive.
 *   **Case Sensitivity:** Ext4 is case-sensitive, while Windows is generally case-insensitive. Janus exposes the raw names. Applications that expect case-insensitivity might behave unpredictably if multiple files differ only by case.
 *   **Permissions:** Unix permissions are ignored. All files are presented as readable to ensure compatibility with Windows Explorer.
