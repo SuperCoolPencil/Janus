@@ -97,7 +97,7 @@ func runGUI() error {
 		if err != nil {
 			return err
 		}
-		if !win.ShellExecute(0, wide("runas"), wide(exe), wide("gui"), nil, win.SW_HIDE) {
+		if !win.ShellExecute(0, wide("runas"), wide(exe), wide("gui"), nil, win.SW_SHOWNORMAL) {
 			return fmt.Errorf("Janus needs administrator access to read Linux partitions")
 		}
 		return nil
