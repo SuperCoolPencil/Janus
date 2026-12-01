@@ -16,20 +16,18 @@ It is written entirely in Go and relies on WinFsp to interface with the Windows 
 *   Windows 10 or Windows 11 (64-bit)
 *   Administrator privileges (required for raw disk access)
 
-## Installation
+## Quick start
 
-Janus requires WinFsp, a FUSE-like file system in userspace framework for Windows. You can have Janus automatically install it for you.
+1. Double-click `janus.exe` and approve the Windows administrator prompt.
+2. Pick an ext4 partition and an available drive letter.
+3. Select **Mount read-only**. If WinFsp is missing, Janus downloads and installs it.
+4. Open **This PC** in File Explorer to find the drive. Select **Unmount** or close Janus when finished.
 
-1.  Open **Command Prompt** or **PowerShell** as **Administrator**.
-2.  Run the installation command:
-    ```cmd
-    janus.exe install
-    ```
-    Janus will check if WinFsp is installed. If not, it will dynamically fetch the latest release from GitHub and install it silently.
+The window enables **Show in File Explorer for all Windows users** by default. Other Windows users can read the mounted files because Janus does not enforce Linux file permissions. Clear the checkbox if you want the drive letter scoped to the elevated session.
 
-## Usage
+## Command-line usage
 
-You must run Janus from an **Administrator** command prompt so it can read raw physical disks.
+Open Command Prompt or PowerShell as **Administrator** for raw disk access. Run `janus.exe install` to install WinFsp if needed.
 
 ### 1. List Available Disks
 Find the physical disk containing your Linux partition:
@@ -48,10 +46,10 @@ janus.exe \\.\PhysicalDrive0
 Mount the desired partition to a drive letter (e.g., `G:`). 
 For example, to mount Partition 1 on Disk 0 to drive `G:`:
 ```cmd
-janus.exe mount G: 0 1
+janus.exe mount --all-users G: 0 1
 ```
 
-Keep the terminal window open. The drive will remain mounted until you press `Ctrl+C` in the terminal to unmount it.
+Use `--all-users` to show the drive in regular File Explorer. Omit it to scope the drive letter to the elevated session. Keep the terminal open and press `Ctrl+C` to unmount.
 
 ## Architecture
 
