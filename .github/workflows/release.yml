@@ -1,39 +1,72 @@
-name: Release
+name: Windows release
 
 on:
   push:
     tags:
-      - '*'
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version for an unpublished Windows build (e.g. v0.2.0)'
+        type: string
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  goreleaser:
+  package:
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-
-      - name: Install WinFsp
-        shell: powershell
-        run: |
-          Invoke-WebRequest -Uri "https://github.com/winfsp/winfsp/releases/download/v2.0/winfsp-2.0.23075.msi" -OutFile "winfsp.msi"
-          Start-Process -FilePath "msiexec.exe" -ArgumentList "/i winfsp.msi /qn /norestart INSTALLLEVEL=1000" -Wait -NoNewWindow
-          Remove-Item -Force "winfsp.msi"
-          
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --clean
+          go-version-file: go.mod
+      - name: Build portable ZIP and installer
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JANUS_TAG: ${{ inputs.version || github.ref_name }}
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $compiler)) {
+            $download = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+            $target = Join-Path $env:RUNNER_TEMP 'inno-compiler'
+            Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $download
+            $signature = Get-AuthenticodeSignature -LiteralPath $download
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Pyrsys B\.V\.') {
+              throw 'Inno Setup did not have the expected publisher signature'
+            }
+            $process = Start-Process -FilePath $download -ArgumentList @(
+              '/PORTABLE=1', '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES',
+              '/NORESTART', '/NOICONS', ('/DIR="{0}"' -f $target)
+            ) -PassThru -Wait
+            if ($process.ExitCode) { throw 'Inno Setup compiler extraction failed' }
+            $compiler = Join-Path $target 'ISCC.exe'
+          }
+          ./installer/build-release.ps1 -Tag $env:JANUS_TAG -InnoCompiler $compiler
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Janus-Windows
+          if-no-files-found: error
+          path: |
+            release-dist/Janus-Portable-*.zip
+            release-dist/Janus-Setup-*.exe
+            release-dist/checksums.txt
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Janus-Windows
+          path: release
+      - name: Publish both editions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes release/*

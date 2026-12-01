@@ -18,6 +18,8 @@ It is written entirely in Go and relies on WinFsp to interface with the Windows 
 
 ## Quick start
 
+Choose **Janus-Setup** to install in Program Files and add a Start menu shortcut, or extract **Janus-Portable** into a writable folder. Both editions include `Janus.exe` for the desktop and `janus-cli.exe` for terminal commands.
+
 1. Double-click `janus.exe` and approve the Windows administrator prompt.
 2. Pick an ext4 partition and an available drive letter.
 3. Select **Mount read-only**. If WinFsp is missing, Janus downloads and installs it.
@@ -29,28 +31,30 @@ Enable **Auto-mount this selection at Windows sign-in** to save the selected par
 
 Enable **Close to notification area** to keep Janus and its mount running when you close the window. Click the Janus tray icon to reopen the window, or right-click it and select **Exit** to unmount and quit.
 
+Janus checks GitHub for a newer stable release when it starts. **Yes** downloads and verifies the matching package, replaces the app, and reopens Janus. Unmount before applying an update. **No** skips that version and **Remind me later (1 week)** offers it again on the next launch after a week.
+
 ## Command-line usage
 
-Open Command Prompt or PowerShell as **Administrator** for raw disk access. Run `janus.exe install` to install WinFsp if needed.
+Open Command Prompt or PowerShell as **Administrator** for raw disk access. Run `janus-cli.exe install` to install WinFsp if needed.
 
 ### 1. List Available Disks
 Find the physical disk containing your Linux partition:
 ```cmd
-janus.exe devices
+janus-cli.exe devices
 ```
 *Note the Disk number and Partition number.*
 
 ### 2. List Partitions on a Disk
 To inspect the partitions on a specific disk (e.g., Disk 0):
 ```cmd
-janus.exe \\.\PhysicalDrive0
+janus-cli.exe \\.\PhysicalDrive0
 ```
 
 ### 3. Mount the Partition
 Mount the desired partition to a drive letter (e.g., `G:`). 
 For example, to mount Partition 1 on Disk 0 to drive `G:`:
 ```cmd
-janus.exe mount --all-users G: 0 1
+janus-cli.exe mount --all-users G: 0 1
 ```
 
 Use `--all-users` to show the drive in regular File Explorer. Omit it to scope the drive letter to the elevated session. Keep the terminal open and press `Ctrl+C` to unmount.
