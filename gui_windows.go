@@ -85,6 +85,10 @@ type mountWindow struct {
 	tray                                                          win.NOTIFYICONDATA
 	taskbarCreated                                                uint32
 	inTray                                                        bool
+	updateStatus, updateButton, skipUpdate, laterUpdate           win.HWND
+	update                                                        *availableUpdate
+	updateResults                                                 chan updateResult
+	installingUpdate                                              bool
 }
 
 func startDesktop() {
@@ -130,7 +134,7 @@ func runGUI() error {
 		}
 		return nil
 	}
-	ui := &mountWindow{updates: make(chan mountUpdate, 2), settings: settings}
+	ui := &mountWindow{updates: make(chan mountUpdate, 2), updateResults: make(chan updateResult, 1), settings: settings}
 	instance := win.GetModuleHandle(nil)
 	wc := win.WNDCLASSEX{
 		CbSize:        uint32(unsafe.Sizeof(win.WNDCLASSEX{})),
@@ -162,6 +166,11 @@ func runGUI() error {
 	ui.status = ui.control("STATIC", "", 0, 0, 20, 211, 460, 35)
 	ui.refresh = ui.control("BUTTON", "Refresh", win.WS_TABSTOP, refreshID, 20, 252, 100, 30)
 	ui.button = ui.control("BUTTON", "Mount read-only", win.WS_TABSTOP, mountButtonID, 320, 252, 160, 30)
+	ui.updateStatus = ui.control("STATIC", "", 0, 0, 20, 303, 460, 20)
+	ui.updateButton = ui.control("BUTTON", "Yes", win.WS_TABSTOP, updateID, 20, 328, 80, 30)
+	ui.skipUpdate = ui.control("BUTTON", "No", win.WS_TABSTOP, skipUpdateID, 110, 328, 80, 30)
+	ui.laterUpdate = ui.control("BUTTON", "Remind me later (1 week)", win.WS_TABSTOP, laterUpdateID, 200, 328, 190, 30)
+	ui.setUpdateVisible(false)
 	ui.initTray()
 	ui.reload("")
 	ready := ui.restoreStartupSelection()
@@ -170,6 +179,11 @@ func runGUI() error {
 	if autoStart && ready {
 		ui.start()
 	}
+	go func() {
+		if update := checkForUpdate(); update != nil {
+			ui.publishUpdate(updateResult{release: update})
+		}
+	}()
 	var message win.MSG
 	for {
 		switch int32(win.GetMessage(&message, 0, 0, 0)) {
@@ -295,6 +309,9 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		return 0
 	}
 	switch message {
+	case updateEvent:
+		ui.handleUpdate()
+		return 0
 	case showDesktopMessage:
 		ui.showFromTray()
 		return 0
@@ -303,6 +320,12 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		return 0
 	case win.WM_COMMAND:
 		switch uint16(wParam) {
+		case updateID:
+			ui.updateClicked()
+		case skipUpdateID:
+			ui.dismissUpdate(false)
+		case laterUpdateID:
+			ui.dismissUpdate(true)
 		case startupID:
 			ui.changeStartup()
 		case trayID:
@@ -312,7 +335,7 @@ func (ui *mountWindow) windowProc(window win.HWND, message uint32, wParam, lPara
 		case mountButtonID:
 			if ui.host != nil {
 				ui.unmount()
-			} else if !ui.busy {
+			} else if !ui.busy && !ui.installingUpdate {
 				ui.start()
 			}
 		}

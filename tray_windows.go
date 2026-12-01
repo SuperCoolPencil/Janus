@@ -85,6 +85,9 @@ func (ui *mountWindow) handleTray(event uint32) {
 }
 
 func (ui *mountWindow) exit() {
+	if ui.installingUpdate {
+		return
+	}
 	ui.closing = true
 	if ui.host != nil {
 		ui.unmount()

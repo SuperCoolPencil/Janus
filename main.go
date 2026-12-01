@@ -44,6 +44,9 @@ func run() error {
 	// Dispatch on the first argument (or lack thereof).
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
+		case "version":
+			fmt.Println("Janus", releaseVersion)
+			return nil
 		case "image":
 			return runImageMode()
 		case "devices":

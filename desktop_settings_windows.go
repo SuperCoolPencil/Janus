@@ -26,6 +26,8 @@ type startupMount struct {
 type desktopSettings struct {
 	Startup     *startupMount
 	CloseToTray bool
+	UpdateTag   string
+	UpdateAfter int64
 }
 
 func readDesktopSettings() (desktopSettings, error) {
