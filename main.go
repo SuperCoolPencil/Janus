@@ -287,7 +287,7 @@ func mountPartition(mountPoint string, diskNum, partNum int, expectedUUID *[16]b
 	}
 	// Strip any characters that WinFsp's FUSE option parser cannot handle
 	// inside an option value: angle brackets, quotes, spaces, commas.
-	volName = sanitizeVolName(volName)
+	volName = "Read-only-" + sanitizeVolName(volName)
 	fmt.Printf("ext4 volume: %q (sanitized), block size: %d bytes\n", volName, fs.BlockSize)
 
 	// Only mount clean filesystems. Journal replay is not yet supported.

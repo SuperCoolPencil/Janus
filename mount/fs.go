@@ -164,6 +164,9 @@ func (j *JanusFS) Releasedir(path string, fh uint64) int {
 
 // Open resolves path to a file, reads its contents, and returns a handle.
 func (j *JanusFS) Open(path string, flags int) (int, uint64) {
+	if flags&fuse.O_ACCMODE != fuse.O_RDONLY || flags&fuse.O_TRUNC != 0 {
+		return writeDenied, 0
+	}
 	inode, err := j.ext4.Walk(path)
 	if err != nil {
 		if errors.Is(err, ext4.ErrNotExist) {
@@ -259,47 +262,55 @@ func (j *JanusFS) Readlink(path string) (int, string) {
 	return 0, target
 }
 
-// Write stubs - always return EROFS
-// All write operations are rejected with EROFS.
+// WinFsp's FUSE interface presents a writable volume to Windows. Explorer
+// can show E_UNEXPECTED when one of its create operations receives EROFS
+// on that volume. EACCES gives Explorer its normal access-denied status.
+const writeDenied = -fuse.EACCES
 
 func (j *JanusFS) Write(path string, buff []byte, ofst int64, fh uint64) int {
-	log.Printf("[FUSE] Write(%q) → EROFS", path)
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Create(path string, flags int, mode uint32) (int, uint64) {
-	log.Printf("[FUSE] Create(%q) → EROFS", path)
-	return -fuse.EROFS, 0
+	return writeDenied, 0
 }
 func (j *JanusFS) Mkdir(path string, mode uint32) int {
-	log.Printf("[FUSE] Mkdir(%q) → EROFS", path)
-	return -fuse.EROFS
+	return writeDenied
+}
+func (j *JanusFS) Mknod(path string, mode uint32, dev uint64) int {
+	return writeDenied
 }
 func (j *JanusFS) Unlink(path string) int {
-	log.Printf("[FUSE] Unlink(%q) → EROFS", path)
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Rmdir(path string) int {
-	log.Printf("[FUSE] Rmdir(%q) → EROFS", path)
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Rename(oldpath string, newpath string) int {
-	log.Printf("[FUSE] Rename(%q → %q) → EROFS", oldpath, newpath)
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Chmod(path string, mode uint32) int {
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Chown(path string, uid uint32, gid uint32) int {
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Truncate(path string, size int64, fh uint64) int {
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Symlink(target string, newpath string) int {
-	return -fuse.EROFS
+	return writeDenied
 }
 func (j *JanusFS) Link(oldpath string, newpath string) int {
-	return -fuse.EROFS
+	return writeDenied
+}
+func (j *JanusFS) Utimens(path string, tmsp []fuse.Timespec) int {
+	return writeDenied
+}
+func (j *JanusFS) Setxattr(path string, name string, value []byte, flags int) int {
+	return writeDenied
+}
+func (j *JanusFS) Removexattr(path string, name string) int {
+	return writeDenied
 }
 
 // Helper: inode → fuse.Stat_t
@@ -313,10 +324,10 @@ func (j *JanusFS) Link(oldpath string, newpath string) int {
 //
 // Since janus is a read-only mount, we force read access for all users on
 // every inode. For directories we also force execute (needed to enter and
-// list them). This ensures Explorer never shows "access denied" for any
-// file or directory on the mounted drive.
+// list them). Strip write permissions so Windows can deny writes before
+// reaching a filesystem callback.
 func inodeToStat(inode *ext4.Inode, stat *fuse.Stat_t) {
-	mode := uint32(inode.I_mode)
+	mode := uint32(inode.I_mode) &^ 0222
 	// Grant read to owner/group/others (0444).
 	mode |= 0444
 	// Directories also need execute to be listable/enterable (0555).
