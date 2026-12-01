@@ -92,6 +92,11 @@ type FileSystem struct {
 	// Lookup or Getattr call - Explorer calls Getattr on every file in a
 	// directory, and each one triggers a full ReadDir without this cache.
 	dirCache sync.Map
+
+	// Inode tables are immutable during a read-only mount. Keep recently read
+	// blocks in a bounded cache shared by directory listings and path walks.
+	inodeCacheMu sync.Mutex
+	inodeCache   [1024]inodeTableBlock
 }
 
 // NewFileSystem creates a FileSystem backed by the given io.ReaderAt.

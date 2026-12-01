@@ -195,34 +195,48 @@ func (fs *FileSystem) ReadDir(inode *Inode) ([]DirEntry2, error) {
 	return entries, nil
 }
 
+type cachedDirectory struct {
+	entries []DirEntry2
+	inodes  map[string]uint32
+}
+
 // ReadDirCached is like ReadDir but caches the result by the directory's
 // inode number (using I_block as a proxy key). Subsequent calls for the
 // same directory return the cached slice without touching the disk.
 func (fs *FileSystem) ReadDirCached(inode *Inode) ([]DirEntry2, error) {
+	directory, err := fs.readCachedDirectory(inode)
+	return directory.entries, err
+}
+
+func (fs *FileSystem) readCachedDirectory(inode *Inode) (cachedDirectory, error) {
 	key := inode.I_block
 	if cached, ok := fs.dirCache.Load(key); ok {
-		return cached.([]DirEntry2), nil
+		return cached.(cachedDirectory), nil
 	}
 	entries, err := fs.ReadDir(inode)
 	if err != nil {
-		return nil, err
+		return cachedDirectory{}, err
 	}
-	fs.dirCache.Store(key, entries)
-	return entries, nil
+	directory := cachedDirectory{entries: entries, inodes: make(map[string]uint32, len(entries))}
+	for _, entry := range entries {
+		if _, exists := directory.inodes[entry.Name]; !exists {
+			directory.inodes[entry.Name] = entry.Inode
+		}
+	}
+	cached, _ := fs.dirCache.LoadOrStore(key, directory)
+	return cached.(cachedDirectory), nil
 }
 
 // Lookup searches dirInode for a directory entry whose name matches the given
 // string, and returns the inode number of the matched entry.
 // It returns ErrNotExist if the entry is not found.
 func (fs *FileSystem) Lookup(dirInode *Inode, name string) (uint32, error) {
-	entries, err := fs.ReadDirCached(dirInode)
+	directory, err := fs.readCachedDirectory(dirInode)
 	if err != nil {
 		return 0, fmt.Errorf("Lookup(%q): failed to read directory: %w", name, err)
 	}
-	for _, e := range entries {
-		if e.Name == name {
-			return e.Inode, nil
-		}
+	if inode, ok := directory.inodes[name]; ok {
+		return inode, nil
 	}
 	return 0, ErrNotExist
 }

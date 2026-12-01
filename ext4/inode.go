@@ -1,7 +1,6 @@
 package ext4
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -200,18 +199,49 @@ func (fs *FileSystem) ReadInode(inodeNum uint32) (*Inode, error) {
 
 	// Read and decode the Inode
 	var inode Inode
-	buf := make([]byte, fs.InodeSize)
-	_, err := fs.dev.ReadAt(buf, int64(offset))
+	buf, err := fs.readInodeBytes(offset)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read inode %d at offset %d: %w", inodeNum, offset, err)
 	}
 
-	err = binary.Read(bytes.NewReader(buf), binary.LittleEndian, &inode)
+	_, err = binary.Decode(buf, binary.LittleEndian, &inode)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode inode %d: %w", inodeNum, err)
 	}
 
 	return &inode, nil
+}
+
+type inodeTableBlock struct {
+	number uint64
+	data   []byte
+}
+
+func (fs *FileSystem) readInodeBytes(offset uint64) ([]byte, error) {
+	block, start := offset/fs.BlockSize, offset%fs.BlockSize
+	end := start + uint64(fs.InodeSize)
+	if end <= fs.BlockSize {
+		slot := &fs.inodeCache[block%uint64(len(fs.inodeCache))]
+		fs.inodeCacheMu.Lock()
+		cached := *slot
+		fs.inodeCacheMu.Unlock()
+		if cached.data != nil && cached.number == block {
+			return cached.data[start:end], nil
+		}
+
+		data := make([]byte, fs.BlockSize)
+		if _, err := fs.dev.ReadAt(data, int64(offset-start)); err == nil {
+			fs.inodeCacheMu.Lock()
+			*slot = inodeTableBlock{number: block, data: data}
+			fs.inodeCacheMu.Unlock()
+			return data[start:end], nil
+		}
+	}
+
+	// A direct read also supports inodes that span two blocks.
+	data := make([]byte, fs.InodeSize)
+	_, err := fs.dev.ReadAt(data, int64(offset))
+	return data, err
 }
 
 // ReadRootInode is just a convenient wrapper.
