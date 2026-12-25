@@ -127,6 +127,26 @@ var (
 		0x84, 0xE5, 0x09, 0x33, 0xC8, 0x4B, 0x4F, 0x4F,
 	}
 
+	// Linux discoverable partition types, used by SteamOS and other distributions.
+
+	// gptTypeLinuxHome - String: 933AC7E1-2EB4-4F13-B844-0E14E2AEF915
+	gptTypeLinuxHome = [16]byte{
+		0xE1, 0xC7, 0x3A, 0x93, 0xB4, 0x2E, 0x13, 0x4F,
+		0xB8, 0x44, 0x0E, 0x14, 0xE2, 0xAE, 0xF9, 0x15,
+	}
+
+	// gptTypeLinuxRootX64 - String: 4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709
+	gptTypeLinuxRootX64 = [16]byte{
+		0xE3, 0xBC, 0x68, 0x4F, 0xCD, 0xE8, 0xB1, 0x4D,
+		0x96, 0xE7, 0xFB, 0xCA, 0xF9, 0x84, 0xB7, 0x09,
+	}
+
+	// gptTypeLinuxVar - String: 4D21B016-B534-45C2-A9FB-5C16E091FD2D
+	gptTypeLinuxVar = [16]byte{
+		0x16, 0xB0, 0x21, 0x4D, 0x34, 0xB5, 0xC2, 0x45,
+		0xA9, 0xFB, 0x5C, 0x16, 0xE0, 0x91, 0xFD, 0x2D,
+	}
+
 	// gptTypeLinuxLVM - String: E6D6D379-F507-44C2-A23C-238F2A3DF928
 	gptTypeLinuxLVM = [16]byte{
 		0x79, 0xD3, 0xD6, 0xE6, 0x07, 0xF5, 0xC2, 0x44,
@@ -224,7 +244,7 @@ func parseGPT(disk io.ReaderAt) ([]Partition, error) {
 // classifyGPTType maps a raw 16-byte GUID to our PartitionType enum.
 func classifyGPTType(guid [16]byte) PartitionType {
 	switch guid {
-	case gptTypeLinuxData:
+	case gptTypeLinuxData, gptTypeLinuxHome, gptTypeLinuxRootX64, gptTypeLinuxVar:
 		return TypeLinuxData
 	case gptTypeLinuxSwap:
 		return TypeLinuxSwap
